@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>AI Smart Detector</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    
+    <style>
+        :root {
+            --primary: #ffdd00; /* สีเหลืองนีออนสำหรับกรอบและ UI หลัก */
+            --bg-glass: rgba(255, 255, 255, 0.08);
+            --border-glass: rgba(255, 255, 255, 0.15);
+            --blur-glass: blur(16px);
+        }
+
+        * {
+            box-sizing: border-box;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+
+        body, html {
+            margin: 0;
+            padding: 0;
+            width: 100%;
+            height: 100%;
+            background-color: #0d0d0d;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            overflow: hidden;
+        }
+
+        /* Container เต็มหน้าจอ */
+        #app-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+
+        /* จัดการวิดีโอและ Canvas ให้ซ้อนทับกันเต็มจอ */
+        #video-container {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 1;
+        }
+
+        video, canvas {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            object-fit: cover; /* บังคับให้เต็มจอเหมือนแอปกล้องถ่ายรูป */
+        }
+
+        video {
+            transform: scaleX(1); /* ถ้าใช้กล้องหน้าให้เปลี่ยนเป็น -1 สำหรับ Mirror */
+        }
+
+        /* ชั้น UI Overlay ด้านบน */
+        .top-bar {
+            position: relative;
+            z-index: 10;
+            padding: 24px 20px;
+            background: linear-gradient(to bottom, rgba(0,0,0,0.6), rgba(0,0,0,0));
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            color: #fff;
+            font-weight: 600;
+            font-size: 18px;
+            letter-spacing: 0.5px;
+        }
+
+        /* สัญลักษณ์ไฟกระพริบตอนกำลังสแกน */
+        .pulse-dot {
+            width: 10px;
+            height: 10px;
+            background-color: #ff3b30;
+            border-radius: 50%;
+            display: none;
+            animation: pulse 1.5s infinite;
+        }
+
+        @keyframes pulse {
+            0% { transform: scale(0.9); opacity: 1; box-shadow: 0 0 0 0 rgba(255, 59, 48, 0.7); }
+            70% { transform: scale(1); opacity: 1; box-shadow: 0 0 0 10px rgba(255, 59, 48, 0); }
+            100% { transform: scale(0.9); opacity: 0; }
+        }
+
+        /* แผงควบคุมด้านล่าง (Glassmorphism) */
+        .bottom-panel {
+            position: relative;
+            z-index: 10;
+            margin: 20px;
+            padding: 20px;
+            background: var(--bg-glass);
+            backdrop-filter: var(--blur-glass);
+            -webkit-backdrop-filter: var(--blur-glass);
+            border: 1px solid var(--border-glass);
+            border-radius: 24px;
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+            transition: all 0.3s ease;
+        }
+
+        .status-text {
+            color: rgba(255, 255, 255, 0.8);
+            font-size: 14px;
+            text-align: center;
+            font-weight: 400;
+        }
+
+        /* ปุ่มเริ่มทำงานสไตล์ Modern */
+        .btn-action {
+            width: 100%;
+            padding: 16px;
+            border-radius: 16px;
+            border: none;
+            background: #ffffff;
+            color: #000000;
+            font-size: 16px;
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 10px;
+            cursor: pointer;
+            transition: transform 0.1s ease, background 0.2s ease;
+            box-shadow: 0 4px 12px rgba(255,255,255,0.1);
+        }
+
+        .btn-action:active {
+            transform: scale(0.98);
+            background: rgba(255, 255, 255, 0.9);
+        }
+
+        /* หน้าต่างจำลองตอนเปิดเว็บครั้งแรกเพื่อให้กดปุ่มเปิดกล้อง */
+        #welcome-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            z-index: 100;
+            background: #0d0d0d;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            padding: 30px;
+            text-align: center;
+        }
+
+        .welcome-icon {
+            color: var(--primary);
+            margin-bottom: 20px;
+            animation: bounce 2s infinite;
+        }
+
+        @keyframes bounce {
+            0%, 100% { transform: translateY(0); }
+            50% { transform: translateY(-10px); }
+        }
+
+        #welcome-screen h1 {
+            color: white;
+            font-size: 24px;
+            margin-bottom: 8px;
+        }
+
+        #welcome-screen p {
+            color: rgba(255,255,255,0.6);
+            font-size: 14px;
+            margin-bottom: 30px;
+            max-width: 280px;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="welcome-screen">
+        <div class="welcome-icon">
+            <i data-lucide="scan-eye" style="width: 64px; height: 64px;"></i>
+        </div>
+        <h1>AI Human Detector</h1>
+        <p>ระบบตรวจจับบุคคลอัจฉริยะผ่านกล้องหลัง พร้อมระบบเสียงแจ้งเตือนแบบเรียลไทม์</p>
+        <button id="initButton" class="btn-action" style="background: var(--primary); max-width: 280px;">
+            <i data-lucide="camera"></i> เริ่มเปิดใช้งานกล้อง
+        </button>
+    </div>
+
+    <div id="app-container">
+        
+        <div id="video-container">
+            <video id="video" autoplay playsinline muted></video>
+            <canvas id="canvas"></canvas>
+        </div>
+
+        <div class="top-bar">
+            <div class="brand">
+                <i data-lucide="shield-alert" style="color: var(--primary);"></i>
+                <span>Live Guard AI</span>
+            </div>
+            <div id="pulseDot" class="pulse-dot"></div>
+        </div>
+
+        <div class="bottom-panel">
+            <div id="statusText" class="status-text">ระบบพร้อมทำงาน</div>
+        </div>
+    </div>
+
+    <audio id="alertSound" src="https://actions.google.com/sounds/v1/alarms/beep_short.ogg" preload="auto"></audio>
+
+    <script>
+        // เริ่มต้นใช้งาน Lucide Icons
+        lucide.createIcons();
+
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+        const ctx = canvas.getContext('2d');
+        const initButton = document.getElementById('initButton');
+        const welcomeScreen = document.getElementById('welcome-screen');
+        const statusText = document.getElementById('statusText');
+        const pulseDot = document.getElementById('pulseDot');
+        const alertSound = document.getElementById('alertSound');
+
+        let model;
+        let soundCooldown = false;
+
+        initButton.addEventListener('click', async () => {
+            initButton.disabled = true;
+            initButton.innerHTML = `<i data-lucide="loader" class="spin"></i> กำลังดาวน์โหลด AI...`;
+            lucide.createIcons();
+
+            // ปลดล็อคเสียงบนเบราว์เซอร์มือถือ
+            alertSound.play().then(() => { alertSound.pause(); }).catch(() => {});
+
+            try {
+                // โหลดโมเดล AI
+                model = await cocoSsd.load();
+                
+                // ตั้งค่าเปิดกล้องหลัง
+                const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { 
+                        facingMode: 'environment',
+                        width: { ideal: 1280 },
+                        height: { ideal: 720 }
+                    },
+                    audio: false
+                });
+                
+                video.srcObject = stream;
+                
+                video.onloadedmetadata = () => {
+                    // ปรับขนาดของ canvas ให้ตรงกับที่วิดีโอแสดงผลจริงบนหน้าจอ
+                    resizeCanvas();
+                    window.addEventListener('resize', resizeCanvas);
+
+                    // ซ่อนหน้า Welcome ลื่นๆ
+                    welcomeScreen.style.transition = 'opacity 0.5s ease';
+                    welcomeScreen.style.opacity = '0';
+                    setTimeout(() => welcomeScreen.style.display = 'none', 500);
+
+                    statusText.innerText = 'ระบบกำลังแสกนหาบุคคล...';
+                    pulseDot.style.display = 'block'; // เปิดไฟกระพริบสีแดง
+                    
+                    detectFrame();
+                };
+
+            } catch (error) {
+                console.error(error);
+                alert('ไม่สามารถเข้าถึงกล้องได้ หรือเกิดข้อผิดพลาดในการโหลดระบบ');
+                initButton.disabled = false;
+                initButton.innerHTML = `<i data-lucide="camera"></i> ลองใหม่อีกครั้ง`;
+                lucide.createIcons();
+            }
+        });
+
+        function resizeCanvas() {
+            // ดึงขนาดพื้นที่จริงที่วิดีโอแสดงผลบนจอ (หลังโดน object-fit: cover ขยาย)
+            canvas.width = video.clientWidth;
+            canvas.height = video.clientHeight;
+        }
+
+        async function detectFrame() {
+            // วาดภาพวิดีโอลงบน Canvas (เคลียร์เฟรมเก่าไปในตัว)
+            ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+            // ตรวจจับวัตถุ
+            const predictions = await model.detect(video);
+            let personDetected = false;
+
+            // คำนวณสเกลความแตกต่างระหว่าง ขนาดวิดีโอจริง VS ขนาดหน้าจอที่แสดงผล
+            const scaleX = canvas.width / video.videoWidth;
+            const scaleY = canvas.height / video.videoHeight;
+
+            predictions.forEach(prediction => {
+                if (prediction.class === 'person') {
+                    personDetected = true;
+
+                    // แปลงพิกัดกล่องให้ตรงกับสเกลหน้าจอ
+                    const [x, y, width, height] = prediction.bbox;
+                    const scaledX = x * scaleX;
+                    const scaledY = y * scaleY;
+                    const scaledWidth = width * scaleX;
+                    const scaledHeight = height * scaleY;
+
+                    // ดีไซน์เส้นล็อกเป้าสีเหลืองสไตล์ไซไฟ
+                    ctx.strokeStyle = '#ffdd00';
+                    ctx.lineWidth = 3;
+                    ctx.shadowBlur = 15;
+                    ctx.shadowColor = '#ffdd00';
+                    
+                    // วาดกรอบสี่เหลี่ยมมน (หรือเหลี่ยมคมตามชอบ)
+                    ctx.strokeRect(scaledX, scaledY, scaledWidth, scaledHeight);
+                    
+                    // วาดแท็บป้ายชื่อด้านบนกล่อง
+                    ctx.fillStyle = '#ffdd00';
+                    ctx.shadowBlur = 0; // ลบเงาสำหรับตัวอักษรเพื่อให้อ่านง่าย
+                    ctx.fillRect(scaledX, scaledY - 25 > 0 ? scaledY - 25 : 0, 130, 25);
+
+                    // เขียนตัวหนังสือลงในแท็บ
+                    ctx.fillStyle = '#000000';
+                    ctx.font = 'bold 14px sans-serif';
+                    ctx.fillText(`TARGET: ${Math.round(prediction.score * 100)}%`, scaledX + 8, (scaledY - 25 > 0 ? scaledY - 25 : 0) + 18);
+                }
+            });
+
+            // อัปเดตข้อความในแถบ Glassmorphism ด้านล่าง
+            if (personDetected) {
+                statusText.innerHTML = `<span style="color: #ffdd00; font-weight: bold;">⚠️ ตรวจพบเป้าหมายบุคคลในพื้นที่!</span>`;
+                if (!soundCooldown) playSound();
+            } else {
+                statusText.innerHTML = `<span style="color: rgba(255,255,255,0.6);">⚡ กำลังกวาดสายตาตรวจจับ...</span>`;
+            }
+
+            requestAnimationFrame(detectFrame);
+        }
+
+        function playSound() {
+            alertSound.currentTime = 0;
+            alertSound.play().catch(e => console.log("Audio block"));
+            soundCooldown = true;
+            setTimeout(() => { soundCooldown = false; }, 1500); // ดีเลย์เสียง 1.5 วินาที
+        }
+    </script>
+</body>
+</html>
